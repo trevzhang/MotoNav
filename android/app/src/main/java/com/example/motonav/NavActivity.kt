@@ -24,6 +24,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.descendants
+import com.amap.api.navi.model.AMapNaviPath
+import com.amap.api.navi.view.TrafficProgressBar
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.amap.api.navi.AMapNavi
@@ -71,7 +74,6 @@ class NavActivity : AppCompatActivity() {
     private lateinit var camDist: TextView
     private lateinit var lightChip: TextView
     private lateinit var bottomBar: LinearLayout
-    private lateinit var routeProgress: RouteProgressView
     private lateinit var remainText: TextView
     private lateinit var etaText: TextView
     private lateinit var overviewBtn: TextView
@@ -113,10 +115,8 @@ class NavActivity : AppCompatActivity() {
         }
 
         root = FrameLayout(this).apply { setBackgroundColor(S.BG) }
-        val options = makeOptions()
-        naviView = AMapNaviView(this, options)
+        naviView = AMapNaviView(this, makeOptions())
         naviView.onCreate(savedInstanceState)
-        naviView.setViewOptions(options)
         root.addView(naviView, FrameLayout.LayoutParams(-1, -1))
         try { naviView.setAMapNaviViewListener(makeViewListener()) } catch (_: Throwable) {}
         // v4.5 按导入的分享路线导航：原路线在手机地图上画成橙色细线（导航路线盖在上面，分开的地方才看得到）
@@ -137,22 +137,6 @@ class NavActivity : AppCompatActivity() {
         buildTurnCard()
         buildSide()
         buildBottomBar()
-        routeProgress = RouteProgressView(this)
-        root.addView(routeProgress, FrameLayout.LayoutParams(dp(44), 0, Gravity.TOP or Gravity.END).apply {
-            marginEnd = dp(8)
-        })
-        val placeProgress = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val top = turnCard.bottom + dp(12)
-            val height = (bottomBar.top - dp(12) - top).coerceAtLeast(0)
-            val lp = routeProgress.layoutParams as FrameLayout.LayoutParams
-            if (lp.topMargin != top || lp.height != height) {
-                lp.topMargin = top
-                lp.height = height
-                routeProgress.layoutParams = lp
-            }
-        }
-        turnCard.addOnLayoutChangeListener(placeProgress)
-        bottomBar.addOnLayoutChangeListener(placeProgress)
         buildArrived()
         setContentView(root)
 
@@ -180,11 +164,18 @@ class NavActivity : AppCompatActivity() {
             }
         })
 
+        NaviBridge.onRouteDistance = updateTrafficBar
         startNavi()
         handler.post(refresh)
     }
 
     // ================= 高德导航地图 =================
+
+    // 更新地图里已有的高德控件，让 SDK 负责布局、路况配色和游标绘制。
+    private val updateTrafficBar: (AMapNaviPath, Int) -> Unit = { path, remaining ->
+        val bar = naviView.descendants.filterIsInstance<TrafficProgressBar>().firstOrNull { it.isShown }
+        bar?.update(path.allLength, remaining, path.trafficStatuses)
+    }
 
     private fun makeOptions(): AMapNaviViewOptions {
         val o = AMapNaviViewOptions()
@@ -199,7 +190,7 @@ class NavActivity : AppCompatActivity() {
         Refl.call(o, "setLaneInfoShow", false)
         Refl.call(o, "setModeCrossDisplayShow", false)
         Refl.call(o, "setRealCrossDisplay", false)
-        o.setTrafficBarEnabled(false)
+        o.setTrafficBarEnabled(true)
         Refl.call(o, "setCompassEnabled", false)
         Refl.call(o, "setSettingMenuEnabled", false)
         Refl.call(o, "setCarBitmap", carBitmap())
@@ -503,7 +494,6 @@ class NavActivity : AppCompatActivity() {
 
     private fun update() {
         val B = NaviBridge
-        routeProgress.fraction = if (B.uiArrived) 1f else B.uiRouteProgress
         // v4.9 更快路线提示
         if (B.uiSuggestMin > 0) {
             suggestText.text = "发现更快的路线，能省约 ${B.uiSuggestMin} 分钟"
@@ -574,6 +564,7 @@ class NavActivity : AppCompatActivity() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         if (isFinishing && !exited) { exited = true; NaviBridge.exitNavi() }
+        if (NaviBridge.onRouteDistance === updateTrafficBar) NaviBridge.onRouteDistance = null
         naviView.onDestroy()
         super.onDestroy()
     }
