@@ -60,6 +60,7 @@ object NaviBridge {
     @Volatile var uiDist = -1                 // 离路口距离（米，已推算平滑）
     @Volatile var uiNextRoad = ""
     @Volatile var uiCurRoad = ""
+    @Volatile var uiRouteProgress: Float? = null
     @Volatile var uiRemainM = 0
     @Volatile var uiRemainS = 0
     @Volatile var uiLights = 0
@@ -274,6 +275,7 @@ object NaviBridge {
         lastRoadText = ""; lastBottomText = ""
         extraInfo = ""
         uiDir = ""; uiAngle = null; uiDist = -1; uiNextRoad = ""; uiCurRoad = ""
+        uiRouteProgress = null
         uiRemainM = 0; uiRemainS = 0; uiLights = 0; uiCamLimit = 0; uiCamDist = 0
         uiLanes = IntArray(0); uiArrived = false; uiHasInfo = false
         lastTripMsg = ""; lastLightMsg = ""; lightBase = -1; lightAt = 0L; uiLightDist = -1
@@ -292,6 +294,7 @@ object NaviBridge {
         val step = info.curStep
         val nextRoad = info.nextRoadName ?: ""
         val curRoad = info.currentRoadName ?: ""
+        val infoPathId = info.pathId
         val remainM = info.pathRetainDistance
         val remainS = info.pathRetainTime
         val lights = info.routeRemainLightCount
@@ -307,6 +310,8 @@ object NaviBridge {
             lastUpdateAt = t
             curDir = iconToDir(icon)
             val path = navi?.naviPath
+            uiRouteProgress = if (rerouting || path == null) null else
+                routeProgressFraction(path.pathid, infoPathId, path.allLength, remainM)
             val key = "${path?.pathid}:$step:$icon"
             // v2.0 路线变化（新规划、偏航重算）时把整条路线发给小地图
             if (path != null) {
@@ -794,6 +799,7 @@ object NaviBridge {
         if (on && !active) return
         if (on == rerouting) return
         rerouting = on
+        if (on) uiRouteProgress = null
         BleLink.send(if (on) "#y,1" else "#y,0")
     }
 
@@ -824,6 +830,7 @@ object NaviBridge {
         val n = navi ?: return false
         val lid = (id as? Number)?.toLong() ?: return false
         val ok = Refl.call(n, "selectMainPathID", lid).first || Refl.call(n, "selectMainPathID", lid.toInt()).first
+        if (ok) uiRouteProgress = null
         extraInfo = if (ok) "已换到更快的路线" else "没能切换路线（这个 SDK 版本可能不支持）"
         clearSuggest()
         return ok

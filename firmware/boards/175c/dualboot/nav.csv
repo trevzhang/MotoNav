@@ -1,0 +1,3 @@
+# Private runtime partition view for Arduino, NimBLE, PHY and Preferences.
+motonav,app,factory,0x560000,0x2b0000
+nvs,data,nvs,0xf11000,0x8000

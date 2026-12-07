@@ -15,6 +15,8 @@ import android.view.KeyEvent
 object MusicBridge {
     private val handler = Handler(Looper.getMainLooper())
     private var ctx: Context? = null
+    private var accessGranted = false
+    private var sessionAccessDenied = false
     private var controllers = emptyList<MediaController>()
     private var current: MediaController? = null
     private var lastText = ""
@@ -36,10 +38,15 @@ object MusicBridge {
     fun refresh(force: Boolean = false) {
         if (Looper.myLooper() != Looper.getMainLooper()) { handler.post { refresh(force) }; return }
         val c = ctx ?: return
-        val next = if (!AmapProbe.notifEnabled(c)) emptyList() else try {
+        accessGranted = AmapProbe.notifEnabled(c)
+        sessionAccessDenied = false
+        val next = if (!accessGranted) emptyList() else try {
             val msm = c.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             msm.getActiveSessions(ComponentName(c, AmapNotifyListener::class.java)).filter { it.packageName != c.packageName }
-        } catch (_: SecurityException) { emptyList() }
+        } catch (_: SecurityException) {
+            sessionAccessDenied = true
+            emptyList()
+        }
         if (controllers.map { it.sessionToken } != next.map { it.sessionToken }) {
             controllers.forEach { try { it.unregisterCallback(callback) } catch (_: Exception) {} }
             controllers = next
@@ -48,14 +55,18 @@ object MusicBridge {
         publish(force)
     }
     private fun publish(force: Boolean = false) {
-        val c = ctx ?: return
         current = controllers.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
             ?: controllers.firstOrNull { it.sessionToken == current?.sessionToken } ?: controllers.firstOrNull()
         val mc = current
         val meta = mc?.metadata
         val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }
             ?: meta?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?.takeIf { it.isNotBlank() }
-            ?: if (mc != null) "未知歌曲" else if (AmapProbe.notifEnabled(c)) "暂无音乐播放" else "请开启 MotoNav 通知使用权"
+            ?: when {
+                mc != null -> "未知歌曲"
+                !accessGranted -> "请开启 MotoNav 通知使用权"
+                sessionAccessDenied -> "已授权，暂时无法读取播放器"
+                else -> "暂无音乐播放"
+            }
         val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.takeIf { it.isNotBlank() }
             ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)?.takeIf { it.isNotBlank() } ?: ""
         val state = mc?.playbackState

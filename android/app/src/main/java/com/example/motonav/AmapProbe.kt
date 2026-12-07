@@ -2,6 +2,8 @@ package com.example.motonav
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
+import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -115,8 +117,15 @@ object AmapProbe {
         else -> v.toString()
     }.take(300)
 
-    fun notifEnabled(ctx: Context): Boolean =
-        (Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners") ?: "").contains(ctx.packageName)
+    fun notifEnabled(ctx: Context): Boolean {
+        val listener = ComponentName(ctx, AmapNotifyListener::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            return ctx.getSystemService(NotificationManager::class.java)
+                .isNotificationListenerAccessGranted(listener)
+        }
+        return Settings.Secure.getString(ctx.contentResolver, "enabled_notification_listeners")
+            .orEmpty().split(':').any { ComponentName.unflattenFromString(it) == listener }
+    }
 
     fun screenEnabled(ctx: Context): Boolean =
         (Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: "")

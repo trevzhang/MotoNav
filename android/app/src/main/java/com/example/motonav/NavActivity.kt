@@ -71,6 +71,7 @@ class NavActivity : AppCompatActivity() {
     private lateinit var camDist: TextView
     private lateinit var lightChip: TextView
     private lateinit var bottomBar: LinearLayout
+    private lateinit var routeProgress: RouteProgressView
     private lateinit var remainText: TextView
     private lateinit var etaText: TextView
     private lateinit var overviewBtn: TextView
@@ -112,8 +113,10 @@ class NavActivity : AppCompatActivity() {
         }
 
         root = FrameLayout(this).apply { setBackgroundColor(S.BG) }
-        naviView = AMapNaviView(this, makeOptions())
+        val options = makeOptions()
+        naviView = AMapNaviView(this, options)
         naviView.onCreate(savedInstanceState)
+        naviView.setViewOptions(options)
         root.addView(naviView, FrameLayout.LayoutParams(-1, -1))
         try { naviView.setAMapNaviViewListener(makeViewListener()) } catch (_: Throwable) {}
         // v4.5 按导入的分享路线导航：原路线在手机地图上画成橙色细线（导航路线盖在上面，分开的地方才看得到）
@@ -134,6 +137,22 @@ class NavActivity : AppCompatActivity() {
         buildTurnCard()
         buildSide()
         buildBottomBar()
+        routeProgress = RouteProgressView(this)
+        root.addView(routeProgress, FrameLayout.LayoutParams(dp(44), 0, Gravity.TOP or Gravity.END).apply {
+            marginEnd = dp(8)
+        })
+        val placeProgress = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val top = turnCard.bottom + dp(12)
+            val height = (bottomBar.top - dp(12) - top).coerceAtLeast(0)
+            val lp = routeProgress.layoutParams as FrameLayout.LayoutParams
+            if (lp.topMargin != top || lp.height != height) {
+                lp.topMargin = top
+                lp.height = height
+                routeProgress.layoutParams = lp
+            }
+        }
+        turnCard.addOnLayoutChangeListener(placeProgress)
+        bottomBar.addOnLayoutChangeListener(placeProgress)
         buildArrived()
         setContentView(root)
 
@@ -180,7 +199,7 @@ class NavActivity : AppCompatActivity() {
         Refl.call(o, "setLaneInfoShow", false)
         Refl.call(o, "setModeCrossDisplayShow", false)
         Refl.call(o, "setRealCrossDisplay", false)
-        Refl.call(o, "setTrafficBarEnabled", false)
+        o.setTrafficBarEnabled(false)
         Refl.call(o, "setCompassEnabled", false)
         Refl.call(o, "setSettingMenuEnabled", false)
         Refl.call(o, "setCarBitmap", carBitmap())
@@ -340,20 +359,21 @@ class NavActivity : AppCompatActivity() {
 
     private fun buildBottomBar() {
         bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = S.round(this@NavActivity, S.CARD, 22f, S.STROKE)
             elevation = S.dp(this@NavActivity, 10f)
             setPadding(dp(16), dp(8), dp(8), dp(8))
         }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         remainText = TextView(this).apply {
-            setTextColor(S.TEXT); typeface = S.BOLD; textSize = 18f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
+            setTextColor(S.TEXT); typeface = S.BOLD; textSize = 18f
         }
         etaText = TextView(this).apply {
-            setTextColor(S.SUB); textSize = 12.5f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
+            setTextColor(S.SUB); textSize = 12.5f
         }
-        col.addView(remainText); col.addView(etaText)
-        bottomBar.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        bottomBar.addView(remainText)
+        bottomBar.addView(etaText)
+        val actions = LinearLayout(this).apply { gravity = Gravity.END }
+        bottomBar.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         overviewBtn = circleBtn("全览", 12f, S.CYAN).apply { setOnClickListener { toggleOverview() } }
         muteBtn = circleBtn("", 12f, S.TEXT).apply { setOnClickListener { toggleMute() } }
         val exitBtn = circleBtn("✕", 18f, S.RED).apply {
@@ -369,7 +389,7 @@ class NavActivity : AppCompatActivity() {
         }
         btns += overviewBtn; btns += muteBtn; btns += exitBtn
         val bs = if (emulate) dp(42) else dp(46)
-        for (b in btns) bottomBar.addView(b, LinearLayout.LayoutParams(bs, bs).apply { leftMargin = dp(if (emulate) 5 else 6) })
+        for (b in btns) actions.addView(b, LinearLayout.LayoutParams(bs, bs).apply { leftMargin = dp(if (emulate) 5 else 6) })
         root.addView(bottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             leftMargin = dp(10); rightMargin = dp(10); bottomMargin = dp(10)
         })
@@ -483,6 +503,7 @@ class NavActivity : AppCompatActivity() {
 
     private fun update() {
         val B = NaviBridge
+        routeProgress.fraction = if (B.uiArrived) 1f else B.uiRouteProgress
         // v4.9 更快路线提示
         if (B.uiSuggestMin > 0) {
             suggestText.text = "发现更快的路线，能省约 ${B.uiSuggestMin} 分钟"
