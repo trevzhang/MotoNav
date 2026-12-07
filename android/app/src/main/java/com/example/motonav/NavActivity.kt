@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
@@ -25,6 +26,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.descendants
+import com.amap.api.navi.view.AbstractNaviView
+import com.amap.api.navi.model.AMapTrafficStatus
 import com.amap.api.navi.model.AMapNaviPath
 import com.amap.api.navi.view.TrafficProgressBar
 import androidx.activity.OnBackPressedCallback
@@ -58,6 +61,7 @@ class NavActivity : AppCompatActivity() {
     private var emulate = false
     private var destName = ""
 
+    private lateinit var trafficBar: TrafficProgressBar
     private lateinit var root: FrameLayout
     private lateinit var turnCard: LinearLayout
     private lateinit var arrowBox: FrameLayout
@@ -115,9 +119,28 @@ class NavActivity : AppCompatActivity() {
         }
 
         root = FrameLayout(this).apply { setBackgroundColor(S.BG) }
-        naviView = AMapNaviView(this, makeOptions())
+        val options = makeOptions()
+        naviView = AMapNaviView(this, options)
         naviView.onCreate(savedInstanceState)
-        root.addView(naviView, FrameLayout.LayoutParams(-1, -1))
+        val mapOptions = makeOptions().apply { setLayoutVisible(true) }
+        naviView.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+            val w = r - l
+            val h = b - t
+            if (w > 0 && h > 0 && (w != or - ol || h != ob - ot)) {
+                val rect = Rect(0, 0, w, minOf(w * 3 / 4, h / 2))
+                options.setCrossLocation(rect, rect)
+                options.setEyrieCrossLocation(rect, rect)
+                naviView.setViewOptions(options)
+                // 10.1.600 的地图渲染层也用 layoutVisible 判断是否展示模型路口。
+                // 外层隐藏重复的导航面板，渲染层单独开启路口并使用地图内的坐标。
+                naviView.descendants.filterIsInstance<AbstractNaviView>().firstOrNull()?.let { renderer ->
+                    mapOptions.setCrossLocation(rect, rect)
+                    mapOptions.setEyrieCrossLocation(rect, rect)
+                    renderer.setViewOptions(mapOptions)
+                    renderer.layoutIntersectionView(renderer.isOrientationLandscape, w, h)
+                }
+            }
+        }
         try { naviView.setAMapNaviViewListener(makeViewListener()) } catch (_: Throwable) {}
         // v4.5 按导入的分享路线导航：原路线在手机地图上画成橙色细线（导航路线盖在上面，分开的地方才看得到）
         ShareGuide.route?.takeIf { !it.endpointsOnly }?.let { r ->
@@ -128,32 +151,46 @@ class NavActivity : AppCompatActivity() {
             } catch (_: Throwable) {}
         }
 
-        // 顶部一条渐暗，让卡片和地图分开
-        root.addView(View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#990E0A14"), Color.TRANSPARENT))
-        }, FrameLayout.LayoutParams(-1, dp(150)))
-
         buildTurnCard()
         buildSide()
         buildBottomBar()
+
+        // 只有地图容器接收路口图，顶部、侧栏和底栏各占自己的布局空间。
+        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(column, FrameLayout.LayoutParams(-1, -1))
+        column.addView(turnCard, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(8), dp(4), dp(8), dp(4))
+        })
+        val middle = LinearLayout(this)
+        column.addView(middle, LinearLayout.LayoutParams(-1, 0, 1f))
+        middle.addView(sideCol, LinearLayout.LayoutParams(-2, -1))
+        middle.addView(naviView, LinearLayout.LayoutParams(0, -1, 1f))
+        trafficBar = TrafficProgressBar(this).apply {
+            // 高德 10.1.600 的内容宽 80dp，轨道和游标靠右。保留原始尺寸并对齐右边缘。
+            getChildAt(0)?.let { content ->
+                val lp = content.layoutParams as FrameLayout.LayoutParams
+                lp.gravity = Gravity.RIGHT or Gravity.TOP
+                content.layoutParams = lp
+            }
+        }
+        middle.addView(trafficBar, LinearLayout.LayoutParams(dp(34), -1).apply {
+            setMargins(dp(2), dp(4), dp(2), dp(4))
+        })
+        column.addView(bottomBar, LinearLayout.LayoutParams(-1, -2).apply {
+            setMargins(dp(8), dp(4), dp(8), dp(4))
+        })
         buildArrived()
         setContentView(root)
 
         root.setOnApplyWindowInsetsListener { _, ins ->
-            var top: Int; var bottom: Int
             if (Build.VERSION.SDK_INT >= 30) {
-                val sb = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                top = sb.top; bottom = sb.bottom
-            } else { top = ins.systemWindowInsetTop; bottom = ins.systemWindowInsetBottom }
-            (turnCard.layoutParams as FrameLayout.LayoutParams).topMargin = top + dp(8)
-            (bottomBar.layoutParams as FrameLayout.LayoutParams).bottomMargin = bottom + dp(8)
-            turnCard.requestLayout(); bottomBar.requestLayout()
+                val safe = ins.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                column.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            } else {
+                column.setPadding(ins.systemWindowInsetLeft, ins.systemWindowInsetTop,
+                    ins.systemWindowInsetRight, ins.systemWindowInsetBottom)
+            }
             ins
-        }
-        turnCard.addOnLayoutChangeListener { _, _, _, _, b, _, _, _, _ ->
-            (sideCol.layoutParams as FrameLayout.LayoutParams).topMargin = b + dp(10)
-            sideCol.requestLayout()
         }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -171,10 +208,15 @@ class NavActivity : AppCompatActivity() {
 
     // ================= 高德导航地图 =================
 
-    // 更新地图里已有的高德控件，让 SDK 负责布局、路况配色和游标绘制。
+    // 固定使用页面持有的原生控件，路口图和全览模式的切换不会隐藏它。
     private val updateTrafficBar: (AMapNaviPath, Int) -> Unit = { path, remaining ->
-        val bar = naviView.descendants.filterIsInstance<TrafficProgressBar>().firstOrNull { it.isShown }
-        bar?.update(path.allLength, remaining, path.trafficStatuses)
+        val total = path.allLength
+        val segments = path.trafficStatuses
+        // 高德绘制余段时会读取列表首项。缺少路况时用 SDK 的“未知”颜色铺满全程。
+        val traffic = if (segments.isNullOrEmpty()) {
+            listOf(AMapTrafficStatus().apply { length = total; status = 0 })
+        } else segments
+        trafficBar.update(total, remaining, traffic)
     }
 
     private fun makeOptions(): AMapNaviViewOptions {
@@ -188,9 +230,10 @@ class NavActivity : AppCompatActivity() {
         Refl.call(o, "setAutoChangeZoom", true)
         Refl.call(o, "setPointToCenter", 0.5, 0.64)     // 车的位置偏下，前方的路多看一点
         Refl.call(o, "setLaneInfoShow", false)
-        Refl.call(o, "setModeCrossDisplayShow", false)
-        Refl.call(o, "setRealCrossDisplay", false)
-        o.setTrafficBarEnabled(true)
+        o.setModeCrossDisplayShow(true)
+        o.setRealCrossDisplayShow(true)
+        o.setEyrieCrossDisplay(true)
+        o.setTrafficBarEnabled(false)
         Refl.call(o, "setCompassEnabled", false)
         Refl.call(o, "setSettingMenuEnabled", false)
         Refl.call(o, "setCarBitmap", carBitmap())
@@ -298,9 +341,6 @@ class NavActivity : AppCompatActivity() {
         laneBox = FrameLayout(this).apply { visibility = View.GONE; setPadding(0, dp(8), 0, 0) }
         laneBox.addView(laneView, FrameLayout.LayoutParams(-2, dp(30), Gravity.CENTER_HORIZONTAL))
         turnCard.addView(laneBox, LinearLayout.LayoutParams(-1, -2))
-        root.addView(turnCard, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply {
-            leftMargin = dp(10); rightMargin = dp(10); topMargin = dp(10)
-        })
     }
 
     private fun buildSide() {
@@ -338,9 +378,6 @@ class NavActivity : AppCompatActivity() {
             setPadding(dp(8), dp(4), dp(8), dp(4)); visibility = View.GONE
         }
         sideCol.addView(lightChip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(10) })
-        root.addView(sideCol, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            leftMargin = dp(12); topMargin = dp(140)
-        })
     }
 
     private fun circleBtn(t: String, size: Float, color: Int) = TextView(this).apply {
@@ -381,9 +418,6 @@ class NavActivity : AppCompatActivity() {
         btns += overviewBtn; btns += muteBtn; btns += exitBtn
         val bs = if (emulate) dp(42) else dp(46)
         for (b in btns) actions.addView(b, LinearLayout.LayoutParams(bs, bs).apply { leftMargin = dp(if (emulate) 5 else 6) })
-        root.addView(bottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
-            leftMargin = dp(10); rightMargin = dp(10); bottomMargin = dp(10)
-        })
         styleOverview(); styleMute()
     }
 
