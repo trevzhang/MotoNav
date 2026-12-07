@@ -16,7 +16,6 @@ import com.amap.api.navi.INaviInfoCallback
 import com.amap.api.navi.NaviSetting
 import com.amap.api.navi.model.AMapNaviCameraInfo
 import com.amap.api.navi.model.AMapNaviLocation
-import com.amap.api.navi.model.AMapNaviPath
 import com.amap.api.navi.model.NaviInfo
 import com.amap.api.services.core.ServiceSettings
 import java.lang.reflect.Proxy
@@ -61,7 +60,6 @@ object NaviBridge {
     @Volatile var uiDist = -1                 // 离路口距离（米，已推算平滑）
     @Volatile var uiNextRoad = ""
     @Volatile var uiCurRoad = ""
-    var onRouteDistance: ((AMapNaviPath, Int) -> Unit)? = null
     @Volatile var uiRemainM = 0
     @Volatile var uiRemainS = 0
     @Volatile var uiLights = 0
@@ -294,7 +292,6 @@ object NaviBridge {
         val step = info.curStep
         val nextRoad = info.nextRoadName ?: ""
         val curRoad = info.currentRoadName ?: ""
-        val infoPathId = info.pathId
         val remainM = info.pathRetainDistance
         val remainS = info.pathRetainTime
         val lights = info.routeRemainLightCount
@@ -310,10 +307,6 @@ object NaviBridge {
             lastUpdateAt = t
             curDir = iconToDir(icon)
             val path = navi?.naviPath
-            if (!rerouting && path != null && path.allLength > 0 && remainM >= 0 &&
-                (infoPathId <= 0L || infoPathId == path.pathid)) {
-                onRouteDistance?.invoke(path, remainM.coerceAtMost(path.allLength))
-            }
             val key = "${path?.pathid}:$step:$icon"
             // v2.0 路线变化（新规划、偏航重算）时把整条路线发给小地图
             if (path != null) {
