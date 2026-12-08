@@ -340,20 +340,24 @@ class NavActivity : AppCompatActivity() {
 
     private fun buildBottomBar() {
         bottomBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = S.round(this@NavActivity, S.CARD, 22f, S.STROKE)
             elevation = S.dp(this@NavActivity, 10f)
             setPadding(dp(16), dp(8), dp(8), dp(8))
         }
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         remainText = TextView(this).apply {
-            setTextColor(S.TEXT); typeface = S.BOLD; textSize = 18f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
+            setTextColor(S.TEXT); typeface = S.BOLD; textSize = 18f
         }
         etaText = TextView(this).apply {
-            setTextColor(S.SUB); textSize = 12.5f; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END
+            setTextColor(S.SUB); textSize = 12.5f
         }
-        col.addView(remainText); col.addView(etaText)
-        bottomBar.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        bottomBar.addView(remainText)
+        bottomBar.addView(etaText)
+        val actions = LinearLayout(this).apply {
+            gravity = Gravity.END
+            isBaselineAligned = false
+        }
+        bottomBar.addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         overviewBtn = circleBtn("全览", 12f, S.CYAN).apply { setOnClickListener { toggleOverview() } }
         muteBtn = circleBtn("", 12f, S.TEXT).apply { setOnClickListener { toggleMute() } }
         val exitBtn = circleBtn("✕", 18f, S.RED).apply {
@@ -369,7 +373,7 @@ class NavActivity : AppCompatActivity() {
         }
         btns += overviewBtn; btns += muteBtn; btns += exitBtn
         val bs = if (emulate) dp(42) else dp(46)
-        for (b in btns) bottomBar.addView(b, LinearLayout.LayoutParams(bs, bs).apply { leftMargin = dp(if (emulate) 5 else 6) })
+        for (b in btns) actions.addView(b, LinearLayout.LayoutParams(bs, bs).apply { leftMargin = dp(if (emulate) 5 else 6) })
         root.addView(bottomBar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             leftMargin = dp(10); rightMargin = dp(10); bottomMargin = dp(10)
         })
